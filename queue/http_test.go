@@ -10,13 +10,13 @@ import (
 
 func TestSubmitJobRejectsInvalidBody(t *testing.T) {
 	tests := []struct {
-		name     string
-		body     string
-		wantBody string
+		name      string
+		body      string
+		wantError string
 	}{
-		{name: "malformed JSON", body: `{"message":`, wantBody: "Invalid json\n"},
-		{name: "missing message", body: `{}`, wantBody: "Empty message\n"},
-		{name: "blank message", body: `{"message":"   "}`, wantBody: "Empty message\n"},
+		{name: "malformed JSON", body: `{"message":`, wantError: "Invalid json"},
+		{name: "missing message", body: `{}`, wantError: "Empty message"},
+		{name: "blank message", body: `{"message":"   "}`, wantError: "Empty message"},
 	}
 
 	for _, tt := range tests {
@@ -30,13 +30,7 @@ func TestSubmitJobRejectsInvalidBody(t *testing.T) {
 
 			handler.ServeHTTP(rec, req)
 
-			if rec.Code != http.StatusBadRequest {
-				t.Errorf("status = %d, want %d", rec.Code, http.StatusBadRequest)
-			}
-
-			if got := rec.Body.String(); got != tt.wantBody {
-				t.Errorf("body = %q, want %q", got, tt.wantBody)
-			}
+			assertJSONError(t, rec, http.StatusBadRequest, tt.wantError)
 
 			if job, ok := q.TryDequeue(); ok {
 				t.Errorf("invalid request enqueued job %+v", job)
@@ -47,11 +41,10 @@ func TestSubmitJobRejectsInvalidBody(t *testing.T) {
 
 func TestSubmitJobValidBody(t *testing.T) {
 	tests := []struct {
-		name     string
-		body     string
-		wantBody string
+		name string
+		body string
 	}{
-		{name: "Valid JSON", body: `{"message": "hello"}`, wantBody: "Invalid json\n"},
+		{name: "Valid JSON", body: `{"message": "hello"}`},
 	}
 
 	for _, tt := range tests {
@@ -68,8 +61,13 @@ func TestSubmitJobValidBody(t *testing.T) {
 				t.Fatalf("status = %d, want %d", rec.Code, http.StatusAccepted)
 			}
 
+			if got := rec.Header().Get("Content-Type"); got != "application/json" {
+				t.Errorf("Content-Type = %q, want application/json", got)
+			}
+
 			var response struct {
-				ID string `json:"id"`
+				ID      string `json:"id"`
+				Message string `json:"message"`
 			}
 
 			if err := json.NewDecoder(rec.Body).Decode(&response); err != nil {
@@ -78,6 +76,10 @@ func TestSubmitJobValidBody(t *testing.T) {
 
 			if response.ID == "" {
 				t.Fatal("response is missing a job ID")
+			}
+
+			if response.Message != "hello" {
+				t.Errorf("message = %q, want %q", response.Message, "hello")
 			}
 
 			if job, ok := q.TryDequeue(); !ok || job.ID != response.ID || job.Message != "hello" {
@@ -98,10 +100,27 @@ func TestSubmitJobRejectsClosedQueue(t *testing.T) {
 
 	handler.ServeHTTP(rec, req)
 
-	if rec.Code != http.StatusServiceUnavailable {
-		t.Errorf("status = %d, want %d", rec.Code, http.StatusServiceUnavailable)
-	}
+	assertJSONError(t, rec, http.StatusServiceUnavailable, "queue is closed")
 	if job, ok := q.TryDequeue(); ok {
 		t.Errorf("closed queue accepted job %+v", job)
+	}
+}
+
+func assertJSONError(t *testing.T, rec *httptest.ResponseRecorder, status int, message string) {
+	t.Helper()
+
+	if rec.Code != status {
+		t.Errorf("status = %d, want %d", rec.Code, status)
+	}
+	if got := rec.Header().Get("Content-Type"); got != "application/json" {
+		t.Errorf("Content-Type = %q, want application/json", got)
+	}
+
+	var response map[string]string
+	if err := json.NewDecoder(rec.Body).Decode(&response); err != nil {
+		t.Fatalf("decode error response: %v", err)
+	}
+	if len(response) != 1 || response["error"] != message {
+		t.Errorf("error response = %v, want error %q", response, message)
 	}
 }
