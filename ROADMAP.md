@@ -1,6 +1,6 @@
 # Distributed job queue roadmap
 
-Build a Go service that accepts jobs over HTTP and runs them in independently scalable workers. Each phase should end with a runnable demonstration and clear behavior that can be tested or explained in an interview.
+Build a Go service that accepts jobs over HTTP and runs them in independently scalable workers. Each phase should end with a runnable demonstration and clear behavior that can be tested or explained.
 
 ## In-memory milestone
 
