@@ -1,7 +1,12 @@
 package main
 
 import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"log/slog"
 	"maps"
+	"slices"
 	"sync"
 	"testing"
 	"testing/synctest"
@@ -23,12 +28,13 @@ func TestRunPoolDrainsClosedQueue(t *testing.T) {
 		release := make(chan struct{})
 		done := make(chan struct{})
 		go func() {
-			runPool(&q, workers, func(job Job) {
+			runPool(&q, workers, slog.Default(), func(job Job) error {
 				started <- struct{}{}
 				<-release
 				mu.Lock()
 				handled[job.ID]++
 				mu.Unlock()
+				return nil
 			})
 			close(done)
 		}()
@@ -54,4 +60,39 @@ func TestRunPoolDrainsClosedQueue(t *testing.T) {
 			t.Errorf("job counts at pool return = %v, want %v", handled, want)
 		}
 	})
+}
+
+func TestRunPoolLogsHandlerErrorAndContinues(t *testing.T) {
+	var q Queue
+	q.Enqueue(Job{ID: "A"})
+	q.Enqueue(Job{ID: "B"})
+	q.Close()
+
+	var logs bytes.Buffer
+	logger := slog.New(slog.NewJSONHandler(&logs, nil))
+	handlerErr := errors.New("handler failed")
+	var attempts []string
+	runPool(&q, 1, logger, func(job Job) error {
+		attempts = append(attempts, job.ID)
+		if job.ID == "A" {
+			return handlerErr
+		}
+		return nil
+	})
+
+	if want := []string{"A", "B"}; !slices.Equal(attempts, want) {
+		t.Errorf("handler attempts = %v, want %v", attempts, want)
+	}
+
+	var record struct {
+		Level string `json:"level"`
+		JobID string `json:"job_id"`
+		Error string `json:"error"`
+	}
+	if err := json.Unmarshal(logs.Bytes(), &record); err != nil {
+		t.Fatalf("expected exactly one JSON log record, got %q (%v)", logs.String(), err)
+	}
+	if record.Level != "ERROR" || record.JobID != "A" || record.Error != handlerErr.Error() {
+		t.Errorf("log record = %+v, want ERROR for job A with message %q", record, handlerErr.Error())
+	}
 }
