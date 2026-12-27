@@ -1,9 +1,12 @@
 package main
 
-import "sync"
+import (
+	"sync"
+)
 
 type Job struct {
-	ID string
+	ID      string
+	Message string
 }
 
 type Queue struct {
@@ -13,7 +16,7 @@ type Queue struct {
 	ready *sync.Cond
 }
 
-func (q *Queue) Enqueue(job Job) {
+func (q *Queue) Enqueue(job Job) bool {
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	if q.close == false {
@@ -21,7 +24,9 @@ func (q *Queue) Enqueue(job Job) {
 		if q.ready != nil {
 			q.ready.Signal()
 		}
+		return true
 	}
+	return false
 }
 
 func (q *Queue) Dequeue() (Job, bool) {

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"crypto/rand"
 	"encoding/json"
 	"net/http"
 	"strings"
@@ -24,5 +25,18 @@ func newSubmitJobHandler(q *Queue) http.Handler {
 			http.Error(w, "Empty message", http.StatusBadRequest)
 			return
 		}
+
+		job := Job{
+			ID:      rand.Text(),
+			Message: input.Message,
+		}
+		ok := q.Enqueue(job)
+		if !ok {
+			http.Error(w, "queue is closed", http.StatusServiceUnavailable)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusAccepted)
+		json.NewEncoder(w).Encode(map[string]string{"id": job.ID, "message": job.Message})
 	})
 }
