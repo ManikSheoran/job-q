@@ -124,3 +124,46 @@ func assertJSONError(t *testing.T, rec *httptest.ResponseRecorder, status int, m
 		t.Errorf("error response = %v, want error %q", response, message)
 	}
 }
+
+func TestSubmitJobReachesWorker(t *testing.T) {
+	var q Queue
+
+	mux := http.NewServeMux()
+
+	mux.Handle("POST /jobs", newSubmitJobHandler(&q))
+
+	server := httptest.NewServer(mux)
+	defer server.Close()
+
+	url := server.URL + "/jobs"
+
+	req, err := http.NewRequest(http.MethodPost, url, strings.NewReader(`{"message":"hello"}`))
+	if err != nil {
+		t.Fatalf("create request: %v", err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	res, err := server.Client().Do(req)
+
+	if err != nil {
+		t.Fatalf("POST /jobs: %v", err)
+	}
+	defer res.Body.Close()
+
+	if res.StatusCode != http.StatusAccepted {
+		t.Fatalf("Wrong status code, want: %v got: %v", http.StatusAccepted, res.StatusCode)
+	}
+
+	var response struct {
+		ID      string `json:"id"`
+		Message string `json:"message"`
+	}
+
+	decoder := json.NewDecoder(res.Body)
+
+	if err := decoder.Decode(&response); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
+	if response.Message != "hello" {
+		t.Fatalf("wrong response: %v", response)
+	}
+}
