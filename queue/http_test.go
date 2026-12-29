@@ -2,10 +2,12 @@ package main
 
 import (
 	"encoding/json"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestSubmitJobRejectsInvalidBody(t *testing.T) {
@@ -126,10 +128,31 @@ func assertJSONError(t *testing.T, rec *httptest.ResponseRecorder, status int, m
 }
 
 func TestSubmitJobReachesWorker(t *testing.T) {
+	const timeout = 5 * time.Second
 	var q Queue
 
-	mux := http.NewServeMux()
+	handled := make(chan Job, 1)
+	workerDone := make(chan struct{})
+	go func() {
+		defer close(workerDone)
+		runWorker(&q, slog.Default(), func(job Job) error {
+			select {
+			case handled <- job:
+			case <-t.Context().Done():
+			}
+			return nil
+		})
+	}()
+	t.Cleanup(func() {
+		q.Close()
+		select {
+		case <-workerDone:
+		case <-time.After(timeout):
+			t.Error("worker did not exit after the queue closed")
+		}
+	})
 
+	mux := http.NewServeMux()
 	mux.Handle("POST /jobs", newSubmitJobHandler(&q))
 
 	server := httptest.NewServer(mux)
@@ -165,5 +188,17 @@ func TestSubmitJobReachesWorker(t *testing.T) {
 	}
 	if response.Message != "hello" {
 		t.Fatalf("wrong response: %v", response)
+	}
+	if response.ID == "" {
+		t.Fatal("response is missing a job ID")
+	}
+
+	select {
+	case job := <-handled:
+		if job.ID != response.ID || job.Message != "hello" {
+			t.Errorf("worker received %+v, want ID %q and message %q", job, response.ID, "hello")
+		}
+	case <-time.After(timeout):
+		t.Fatal("worker did not receive the submitted job")
 	}
 }
