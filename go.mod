@@ -1,3 +1,3 @@
-module github.com/ManikSheoran/joblet
+module github.com/ManikSheoran/job-q
 
 go 1.27.5
