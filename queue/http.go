@@ -3,6 +3,7 @@ package main
 import (
 	"crypto/rand"
 	"encoding/json"
+	"log"
 	"net/http"
 	"strings"
 )
@@ -17,12 +18,12 @@ func newSubmitJobHandler(q *Queue) http.Handler {
 		err := decoder.Decode(&input)
 
 		if err != nil {
-			http.Error(w, "Invalid json", http.StatusBadRequest)
+			respondError(w, http.StatusBadRequest, "Invalid json")
 			return
 		}
 
 		if strings.TrimSpace(input.Message) == "" {
-			http.Error(w, "Empty message", http.StatusBadRequest)
+			respondError(w, http.StatusBadRequest, "Empty message")
 			return
 		}
 
@@ -32,11 +33,23 @@ func newSubmitJobHandler(q *Queue) http.Handler {
 		}
 		ok := q.Enqueue(job)
 		if !ok {
-			http.Error(w, "queue is closed", http.StatusServiceUnavailable)
+			respondError(w, http.StatusServiceUnavailable, "queue is closed")
 			return
 		}
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusAccepted)
-		json.NewEncoder(w).Encode(map[string]string{"id": job.ID, "message": job.Message})
+		respondJSON(w, http.StatusAccepted, map[string]string{"id": job.ID, "message": job.Message})
 	})
+}
+
+func respondJSON(w http.ResponseWriter, status int, data any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.WriteHeader(status)
+
+	if err := json.NewEncoder(w).Encode(data); err != nil {
+		log.Printf("failed to encode response: %v", err)
+	}
+}
+
+func respondError(w http.ResponseWriter, status int, message string) {
+	respondJSON(w, status, map[string]string{"error": message})
 }
